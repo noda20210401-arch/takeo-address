@@ -18,6 +18,8 @@
   #info { padding: 6px 10px; font-size: 14px; background: #f5f6f8; border-top: 1px solid #dde; min-height: 1.4em; }
   #info .err { color: #c0392b; }
   #info a { color: #1a5fb4; }
+  #dist { color: #1a5fb4; font-weight: 600; }
+  button.on { background: #1a5fb4; color: #fff; border-color: #1a5fb4; }
 </style>
 </head>
 <body>
@@ -28,6 +30,9 @@
     <input id="chiban" placeholder="例: 11864-4" aria-label="地番" inputmode="text">
     <button id="go">表示</button>
     <button id="gmap" class="sub" disabled>Googleマップで開く</button>
+    <button id="route" class="sub" disabled>ルート案内</button>
+    <button id="kml" class="sub" disabled>KML保存</button>
+    <button id="loc" class="sub">現在地</button>
   </header>
   <div id="map"></div>
   <div id="info">大字と地番を入れて「表示」を押してください。</div>
@@ -140,17 +145,96 @@ function draw(fc, hit) {
   target = hit;
   const c = targetLayer.getBounds().getCenter();
   const p = hit.properties;
-  info(`<b>${p.oaza} ${p.chiban}</b>　中心 ${c.lat.toFixed(6)}, ${c.lng.toFixed(6)}　精度区分: ${p.seido || "-"}（${p.zahyo || "-"}）　地図: ${p.map || "-"}`);
-  $("gmap").disabled = false;
+  info(`<b>${p.oaza} ${p.chiban}</b> <span id="dist"></span>　中心 ${c.lat.toFixed(6)}, ${c.lng.toFixed(6)}　精度区分: ${p.seido || "-"}（${p.zahyo || "-"}）　地図: ${p.map || "-"}`);
+  for (const id of ["gmap", "route", "kml"]) $(id).disabled = false;
+  updateDistance();
+}
+
+function center() {
+  const c = targetLayer.getBounds().getCenter();
+  return `${c.lat.toFixed(6)},${c.lng.toFixed(6)}`;
+}
+
+// ---- KML 書き出し（Googleマップのマイマップ / Google Earth に読み込める） ----
+function esc(s) { return String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]); }
+function toKml(f) {
+  const p = f.properties;
+  const name = `${p.oaza.replace("大字", "")} ${p.chiban}`;
+  const ring = (r) => r.map(([x, y]) => `${x},${y},0`).join(" ");
+  const [outer, ...inner] = f.geometry.coordinates;
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<kml xmlns="http://www.opengis.net/kml/2.2"><Document><name>${esc(name)}</name>
+<Style id="s"><LineStyle><color>ff2d2dff</color><width>3</width></LineStyle><PolyStyle><color>332d2dff</color></PolyStyle></Style>
+<Placemark><name>${esc(name)}</name><styleUrl>#s</styleUrl>
+<description>${esc(`武雄市${p.oaza} ${p.chiban} / 精度区分: ${p.seido || "-"}（${p.zahyo || "-"}）/ 出典: 法務省 登記所備付地図データ`)}</description>
+<Polygon><outerBoundaryIs><LinearRing><coordinates>${ring(outer)}</coordinates></LinearRing></outerBoundaryIs>${inner.map((r) => `<innerBoundaryIs><LinearRing><coordinates>${ring(r)}</coordinates></LinearRing></innerBoundaryIs>`).join("")}</Polygon>
+</Placemark></Document></kml>`;
+}
+$("kml").onclick = () => {
+  if (!target) return;
+  const p = target.properties;
+  const blob = new Blob([toKml(target)], { type: "application/vnd.google-earth.kml+xml" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = `${p.oaza.replace("大字", "")}${p.chiban}.kml`;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+};
+
+// ---- 現在地 ----
+let watchId = null, me = null, meDot = null, meAcc = null;
+$("loc").onclick = () => {
+  if (watchId !== null) {
+    navigator.geolocation.clearWatch(watchId); watchId = null; me = null;
+    if (meDot) { map.removeLayer(meDot); map.removeLayer(meAcc); meDot = meAcc = null; }
+    $("loc").classList.remove("on"); updateDistance(); return;
+  }
+  if (!navigator.geolocation) { alert("この端末では現在地を取得できません。"); return; }
+  $("loc").classList.add("on");
+  let first = true;
+  watchId = navigator.geolocation.watchPosition((pos) => {
+    me = L.latLng(pos.coords.latitude, pos.coords.longitude);
+    if (!meDot) {
+      meAcc = L.circle(me, { radius: pos.coords.accuracy, color: "#1a5fb4", weight: 1, fillOpacity: 0.1 }).addTo(map);
+      meDot = L.circleMarker(me, { radius: 7, color: "#fff", weight: 2, fillColor: "#1a5fb4", fillOpacity: 1 }).addTo(map);
+    } else { meDot.setLatLng(me); meAcc.setLatLng(me).setRadius(pos.coords.accuracy); }
+    if (first) {
+      first = false;
+      if (targetLayer) map.fitBounds(targetLayer.getBounds().extend(me), { maxZoom: 19, padding: [40, 40] });
+      else map.setView(me, 17);
+    }
+    updateDistance();
+  }, (err) => {
+    alert("現在地を取得できませんでした: " + err.message);
+    $("loc").click();
+  }, { enableHighAccuracy: true, maximumAge: 5000 });
+};
+
+function updateDistance() {
+  const el = $("dist");
+  if (!el) return;
+  if (!me || !targetLayer) { el.textContent = ""; return; }
+  const inside = pointInFeature(me, target);
+  const d = me.distanceTo(targetLayer.getBounds().getCenter());
+  el.textContent = inside ? "（現在地はこの筆の中です）" : `（現在地から約${d < 1000 ? Math.round(d) + "m" : (d / 1000).toFixed(1) + "km"}）`;
+}
+
+function pointInFeature(ll, f) {
+  const x = ll.lng, y = ll.lat;
+  let inside = false;
+  for (const r of f.geometry.coordinates) {
+    for (let i = 0, j = r.length - 1; i < r.length; j = i++) {
+      const [xi, yi] = r[i], [xj, yj] = r[j];
+      if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
+    }
+  }
+  return inside;
 }
 
 $("go").onclick = show;
 $("chiban").addEventListener("keydown", (e) => { if (e.key === "Enter") show(); });
-$("gmap").onclick = () => {
-  if (!targetLayer) return;
-  const c = targetLayer.getBounds().getCenter();
-  window.open(`https://www.google.com/maps/search/?api=1&query=${c.lat.toFixed(6)},${c.lng.toFixed(6)}`, "_blank");
-};
+$("gmap").onclick = () => { if (targetLayer) window.open(`https://www.google.com/maps/search/?api=1&query=${center()}`, "_blank"); };
+$("route").onclick = () => { if (targetLayer) window.open(`https://www.google.com/maps/dir/?api=1&destination=${center()}`, "_blank"); };
 init();
 </script>
 </body>

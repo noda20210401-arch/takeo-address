@@ -19,6 +19,10 @@
   #info .err { color: #c0392b; }
   #info a { color: #1a5fb4; }
   #dist { color: #1a5fb4; font-weight: 600; }
+  .gsi-lbl-wrap { background: none; border: 0; }
+  .gsi-lbl { display: inline-block; transform: translate(-50%, -50%); white-space: nowrap; font-size: 12px; font-weight: 600; color: #222;
+    text-shadow: 0 0 2px #fff, 0 0 2px #fff, 0 0 3px #fff, 0 0 4px #fff; }
+  .gsi-lbl.v { writing-mode: vertical-rl; }
   button.on { background: #1a5fb4; color: #fff; border-color: #1a5fb4; }
 </style>
 </head>
@@ -38,6 +42,7 @@
   <div id="info">大字と地番を入れて「表示」を押してください。</div>
 </div>
 <script src="vendor/leaflet/leaflet.js"></script>
+<script src="labels.js"></script>
 <script>
 const DATA = "data/";
 const CHIBAN_RE = /^((?:甲|乙|丙|丁)?又?)(\d+)/;
@@ -48,8 +53,11 @@ const photo = L.tileLayer("https://cyberjapandata.gsi.go.jp/xyz/seamlessphoto/{z
 const std = L.tileLayer("https://cyberjapandata.gsi.go.jp/xyz/std/{z}/{x}/{y}.png", { maxZoom: 20, maxNativeZoom: 18, attribution: gsiAttr });
 const osm = L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 20, maxNativeZoom: 19, attribution: "&copy; OpenStreetMap contributors" });
 const map = L.map("map", { layers: [photo] }).setView([33.19, 130.02], 13);
-L.control.layers({ "航空写真": photo, "地理院地図": std, "OpenStreetMap": osm }).addTo(map);
+// 航空写真だけでは場所が分かりにくいので、建物名・地名などの注記を重ねる（右上のレイヤー切替で消せる）
+const labels = createGsiLabelLayer(map).addTo(map);
+L.control.layers({ "航空写真": photo, "地理院地図": std, "OpenStreetMap": osm }, { "建物名・地名": labels }).addTo(map);
 L.control.scale({ imperial: false }).addTo(map);
+map.attributionControl.addAttribution('注記: 国土地理院最適化ベクトルタイル');
 map.attributionControl.addAttribution('筆界: <a href="https://www.geospatial.jp/ckan/dataset/houmusyouchizu-2026-1-1775" target="_blank">法務省 登記所備付地図データ</a>');
 
 let index = {};

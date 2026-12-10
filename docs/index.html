@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>武雄市 地番確認</title>
+<link rel="stylesheet" href="vendor/leaflet/leaflet.css">
+<style>
+  html, body { margin: 0; height: 100%; font-family: system-ui, -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif; }
+  #app { display: flex; flex-direction: column; height: 100%; }
+  header { padding: 8px 10px; background: #1f2d3d; color: #fff; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  header h1 { font-size: 15px; margin: 0 8px 0 0; font-weight: 600; }
+  select, input, button { font-size: 16px; padding: 6px 8px; border-radius: 6px; border: 1px solid #889; }
+  input { width: 9em; }
+  button { background: #e8573f; color: #fff; border-color: #e8573f; cursor: pointer; }
+  button.sub { background: #fff; color: #1f2d3d; border-color: #ccd; }
+  #map { flex: 1; }
+  #info { padding: 6px 10px; font-size: 14px; background: #f5f6f8; border-top: 1px solid #dde; min-height: 1.4em; }
+  #info .err { color: #c0392b; }
+  #info a { color: #1a5fb4; }
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <h1>武雄市 地番確認</h1>
+    <select id="oaza" aria-label="大字"><option>読み込み中…</option></select>
+    <input id="chiban" placeholder="例: 11864-4" aria-label="地番" inputmode="text">
+    <button id="go">表示</button>
+    <button id="gmap" class="sub" disabled>Googleマップで開く</button>
+  </header>
+  <div id="map"></div>
+  <div id="info">大字と地番を入れて「表示」を押してください。</div>
+</div>
+<script src="vendor/leaflet/leaflet.js"></script>
+<script>
+const DATA = "data/";
+const CHIBAN_RE = /^((?:甲|乙|丙|丁)?又?)(\d+)/;
+const $ = (id) => document.getElementById(id);
+
+const gsiAttr = '<a href="https://maps.gsi.go.jp/development/ichiran.html" target="_blank">国土地理院</a>';
+const photo = L.tileLayer("https://cyberjapandata.gsi.go.jp/xyz/seamlessphoto/{z}/{x}/{y}.jpg", { maxZoom: 20, maxNativeZoom: 18, attribution: gsiAttr });
+const std = L.tileLayer("https://cyberjapandata.gsi.go.jp/xyz/std/{z}/{x}/{y}.png", { maxZoom: 20, maxNativeZoom: 18, attribution: gsiAttr });
+const osm = L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 20, maxNativeZoom: 19, attribution: "&copy; OpenStreetMap contributors" });
+const map = L.map("map", { layers: [photo] }).setView([33.19, 130.02], 13);
+L.control.layers({ "航空写真": photo, "地理院地図": std, "OpenStreetMap": osm }).addTo(map);
+L.control.scale({ imperial: false }).addTo(map);
+map.attributionControl.addAttribution('筆界: <a href="https://www.geospatial.jp/ckan/dataset/houmusyouchizu-2026-1-1775" target="_blank">法務省 登記所備付地図データ</a>');
+
+let index = {};
+const cache = {};
+let neighborLayer = null, targetLayer = null, target = null;
+
+function normalize(s) {
+  return s.normalize("NFKC").replace(/\s/g, "").replace(/[‐−–—ー－]/g, "-").replace(/番地?/g, "-").replace(/号$/, "").replace(/-+$/, "");
+}
+
+async function loadBlock(code, key) {
+  const url = `${DATA}${code}/${encodeURIComponent(key)}.geojson`;
+  if (!cache[url]) cache[url] = fetch(url).then((r) => (r.ok ? r.json() : { features: [] }));
+  return cache[url];
+}
+
+function blockKey(chiban) {
+  const m = CHIBAN_RE.exec(chiban);
+  return m ? `${m[1]}${Math.floor(Number(m[2]) / 1000)}` : null;
+}
+
+function info(html) { $("info").innerHTML = html; }
+
+async function init() {
+  index = await fetch(DATA + "index.json").then((r) => r.json());
+  const sel = $("oaza");
+  sel.innerHTML = "";
+  for (const [code, e] of Object.entries(index)) {
+    const o = document.createElement("option");
+    o.value = code;
+    o.textContent = e.name.replace("大字", "");
+    sel.appendChild(o);
+  }
+  const p = new URLSearchParams(location.hash.slice(1));
+  if (p.get("o") && index[p.get("o")]) sel.value = p.get("o");
+  if (p.get("c")) { $("chiban").value = p.get("c"); show(); }
+}
+
+// 「東川登町袴野11864-4」のように大字ごと入力された場合にも対応する
+function splitInput(text) {
+  const t = normalize(text).replace(/^(佐賀県)?(武雄市)?/, "");
+  for (const [code, e] of Object.entries(index)) {
+    for (const name of [e.name, e.name.replace("大字", "")]) {
+      if (t.startsWith(name)) return { code, chiban: t.slice(name.length) };
+    }
+  }
+  return { code: null, chiban: t };
+}
+
+async function show() {
+  const raw = $("chiban").value.trim();
+  if (!raw) return;
+  let { code, chiban } = splitInput(raw);
+  if (code) $("oaza").value = code; else code = $("oaza").value;
+  const key = blockKey(chiban);
+  if (!key) { info('<span class="err">地番の形が読み取れませんでした（例: 11864-4、乙1234-5）。</span>'); return; }
+  info("検索中…");
+  const fc = await loadBlock(code, key);
+  const hit = fc.features.find((f) => f.properties.chiban === chiban);
+  if (!hit) { await notFound(code, chiban, key); return; }
+  draw(fc, hit);
+  location.hash = `o=${code}&c=${encodeURIComponent(chiban)}`;
+}
+
+async function notFound(code, chiban, key) {
+  // 同じ地番が別の大字にあるか探す
+  const others = [];
+  for (const [c, e] of Object.entries(index)) {
+    if (c === code || !e.blocks.map(String).includes(key)) continue;
+    const fc = await loadBlock(c, key);
+    if (fc.features.some((f) => f.properties.chiban === chiban)) others.push(c);
+  }
+  let html = `<span class="err">${index[code].name} ${chiban} は見つかりませんでした。</span>`;
+  if (others.length) {
+    html += " 同じ地番があります: " + others.map((c) => `<a href="#o=${c}&c=${encodeURIComponent(chiban)}" onclick="pick('${c}')">${index[c].name}</a>`).join("、");
+  } else {
+    html += " 公開データに含まれていない地区（未整備・任意座標系の地図など）の可能性があります。";
+  }
+  info(html);
+}
+
+function pick(code) { $("oaza").value = code; setTimeout(show, 0); }
+
+function draw(fc, hit) {
+  if (neighborLayer) map.removeLayer(neighborLayer);
+  if (targetLayer) map.removeLayer(targetLayer);
+  neighborLayer = L.geoJSON(fc, {
+    style: { color: "#ffffff", weight: 1, opacity: 0.7, fill: false },
+    onEachFeature: (f, l) => l.bindTooltip(f.properties.chiban, { sticky: true }),
+  }).addTo(map);
+  targetLayer = L.geoJSON(hit, { style: { color: "#ff2d2d", weight: 4, fillColor: "#ff2d2d", fillOpacity: 0.15 } }).addTo(map);
+  map.fitBounds(targetLayer.getBounds(), { maxZoom: 19, padding: [40, 40] });
+  target = hit;
+  const c = targetLayer.getBounds().getCenter();
+  const p = hit.properties;
+  info(`<b>${p.oaza} ${p.chiban}</b>　中心 ${c.lat.toFixed(6)}, ${c.lng.toFixed(6)}　精度区分: ${p.seido || "-"}（${p.zahyo || "-"}）　地図: ${p.map || "-"}`);
+  $("gmap").disabled = false;
+}
+
+$("go").onclick = show;
+$("chiban").addEventListener("keydown", (e) => { if (e.key === "Enter") show(); });
+$("gmap").onclick = () => {
+  if (!targetLayer) return;
+  const c = targetLayer.getBounds().getCenter();
+  window.open(`https://www.google.com/maps/search/?api=1&query=${c.lat.toFixed(6)},${c.lng.toFixed(6)}`, "_blank");
+};
+init();
+</script>
+</body>
+</html>

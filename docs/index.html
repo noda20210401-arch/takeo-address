@@ -23,6 +23,10 @@
   .gsi-lbl { display: inline-block; transform: translate(-50%, -50%); white-space: nowrap; font-size: 12px; font-weight: 600; color: #222;
     text-shadow: 0 0 2px #fff, 0 0 2px #fff, 0 0 3px #fff, 0 0 4px #fff; }
   .gsi-lbl.v { writing-mode: vertical-rl; }
+  .poi-lbl { display: inline-block; transform: translate(-5px, -50%); white-space: nowrap; font-size: 11px; font-weight: 600; color: #8a3b00;
+    text-shadow: 0 0 2px #fff, 0 0 2px #fff, 0 0 3px #fff, 0 0 4px #fff; }
+  .poi-lbl i { display: inline-block; width: 7px; height: 7px; margin-right: 3px; border-radius: 50%; background: #e8573f; border: 1px solid #fff; vertical-align: middle; }
+  .poi-lbl.amenity, .poi-lbl.healthcare { color: #0b5394; } .poi-lbl.amenity i, .poi-lbl.healthcare i { background: #1a73e8; }
   #info ul { margin: 2px 0 0; padding-left: 1.2em; }
   #info li.cur { font-weight: 600; color: #1a5fb4; }
   .leaflet-tooltip.lbl { background: rgba(255,255,255,.85); border: 0; box-shadow: none; padding: 1px 4px; font-weight: 600; color: #c0392b; }
@@ -46,6 +50,7 @@
 </div>
 <script src="vendor/leaflet/leaflet.js"></script>
 <script src="labels.js"></script>
+<script src="poi.js"></script>
 <script>
 const DATA = "data/";
 const CHIBAN_RE = /^((?:甲|乙|丙|丁)?又?)(\d+)/;
@@ -58,7 +63,9 @@ const osm = L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZ
 const map = L.map("map", { layers: [photo] }).setView([33.19, 130.02], 13);
 // 航空写真だけでは場所が分かりにくいので、建物名・地名などの注記を重ねる（右上のレイヤー切替で消せる）
 const labels = createGsiLabelLayer(map).addTo(map);
-L.control.layers({ "航空写真": photo, "地理院地図": std, "OpenStreetMap": osm }, { "建物名・地名": labels }).addTo(map);
+// 国土地理院の注記には店名がないので、OpenStreetMap のお店・施設名も重ねる（ズーム16以上）
+const pois = createPoiLayer(map).addTo(map);
+L.control.layers({ "航空写真": photo, "地理院地図": std, "OpenStreetMap": osm }, { "建物名・地名": labels, "お店・施設": pois }).addTo(map);
 L.control.scale({ imperial: false }).addTo(map);
 map.attributionControl.addAttribution('注記: 国土地理院最適化ベクトルタイル');
 map.attributionControl.addAttribution('筆界: <a href="https://www.geospatial.jp/ckan/dataset/houmusyouchizu-2026-1-1775" target="_blank">法務省 登記所備付地図データ</a>');

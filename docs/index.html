@@ -169,19 +169,45 @@ async function show() {
     const fc = await loadBlock(it.code, it.key);
     blocks.set(`${it.code}/${it.key}`, fc);
     it.hit = fc.features.find((f) => f.properties.chiban === it.chiban);
+    if (!it.hit) await tryPrefixes(it, blocks);
   }));
   for (const it of items) (it.hit ? hits : missing).push(it);
   if (!hits.length) {
-    if (items.length === 1 && !items[0].error) { await notFound(items[0].code, items[0].chiban, items[0].key); return; }
+    if (items.length === 1 && !items[0].error && !items[0].candidates) { await notFound(items[0].code, items[0].chiban, items[0].key); return; }
     info(missingHtml(missing));
     return;
   }
-  draw([...blocks.values()], hits.map((it) => it.hit), missing);
+  draw([...blocks.values()], hits.map((it) => it.hit), missing, hits.filter((it) => it.prefixed).map((it) => it.prefixed));
   location.hash = itemsToHash(hits);
 }
 
+// 武内町梅野のように地番がすべて「乙」付きの大字では、「乙」を省いて入力しても見つかるようにする。
+// 冠称（甲・乙・丙・丁・又）を補って1つに決まればそれを使い、複数あれば候補として示す。
+const PREFIXES = ["甲", "乙", "丙", "丁", "又", "甲又", "乙又"];
+async function tryPrefixes(it, blocks) {
+  if (!/^\d/.test(it.chiban)) return;
+  const found = [];
+  for (const pre of PREFIXES) {
+    const chiban = pre + it.chiban, key = blockKey(chiban);
+    if (!index[it.code].blocks.map(String).includes(key)) continue;
+    const fc = await loadBlock(it.code, key);
+    const hit = fc.features.find((f) => f.properties.chiban === chiban);
+    if (hit) found.push({ chiban, key, fc, hit });
+  }
+  if (found.length === 1) {
+    const f = found[0];
+    it.prefixed = `「${it.chiban}」は「${f.chiban}」として表示しています`;
+    Object.assign(it, { chiban: f.chiban, key: f.key, hit: f.hit });
+    blocks.set(`${it.code}/${f.key}`, f.fc);
+  } else if (found.length > 1) {
+    it.candidates = found.map((f) => f.chiban);
+  }
+}
+
 function missingHtml(missing) {
-  return missing.map((it) => `<span class="err">${esc(it.error ? `${it.label}: ${it.error}` : `${index[it.code].name} ${it.chiban} は見つかりませんでした`)}。</span>`).join(" ");
+  return missing.map((it) => `<span class="err">${esc(it.error ? `${it.label}: ${it.error}`
+    : it.candidates ? `${index[it.code].name} ${it.chiban} は ${it.candidates.join("・")} のどれか分からないため、冠称を付けて入力してください`
+    : `${index[it.code].name} ${it.chiban} は見つかりませんでした`)}。</span>`).join(" ");
 }
 
 async function notFound(code, chiban, key) {
@@ -203,7 +229,7 @@ async function notFound(code, chiban, key) {
 
 function pick(code, chiban) { $("oaza").value = code; $("chiban").value = chiban; setTimeout(show, 0); }
 
-function draw(fcs, hits, missing = []) {
+function draw(fcs, hits, missing = [], notes = []) {
   if (neighborLayer) map.removeLayer(neighborLayer);
   if (targetLayer) map.removeLayer(targetLayer);
   const hitSet = new Set(hits);
@@ -220,7 +246,7 @@ function draw(fcs, hits, missing = []) {
   targets = hits;
   const c = targetLayer.getBounds().getCenter();
   const meta = (p) => `精度区分: ${p.seido || "-"}（${p.zahyo || "-"}）　地図: ${p.map || "-"}`;
-  const miss = missing.length ? "<br>" + missingHtml(missing) : "";
+  const miss = (notes.length ? `<br><small>※${esc(notes.join("、"))}</small>` : "") + (missing.length ? "<br>" + missingHtml(missing) : "");
   if (hits.length === 1) {
     const p = hits[0].properties;
     info(`<b>${p.oaza} ${p.chiban}</b> <span id="dist"></span>　中心 ${c.lat.toFixed(6)}, ${c.lng.toFixed(6)}　${meta(p)}${miss}`);

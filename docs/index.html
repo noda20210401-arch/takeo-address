@@ -11,7 +11,7 @@
   header { padding: 8px 10px; background: #1f2d3d; color: #fff; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
   header h1 { font-size: 15px; margin: 0 8px 0 0; font-weight: 600; }
   select, input, button { font-size: 16px; padding: 6px 8px; border-radius: 6px; border: 1px solid #889; }
-  input { width: 9em; }
+  input { width: 13em; }
   button { background: #e8573f; color: #fff; border-color: #e8573f; cursor: pointer; }
   button.sub { background: #fff; color: #1f2d3d; border-color: #ccd; }
   #map { flex: 1; }
@@ -23,6 +23,9 @@
   .gsi-lbl { display: inline-block; transform: translate(-50%, -50%); white-space: nowrap; font-size: 12px; font-weight: 600; color: #222;
     text-shadow: 0 0 2px #fff, 0 0 2px #fff, 0 0 3px #fff, 0 0 4px #fff; }
   .gsi-lbl.v { writing-mode: vertical-rl; }
+  #info ul { margin: 2px 0 0; padding-left: 1.2em; }
+  #info li.cur { font-weight: 600; color: #1a5fb4; }
+  .leaflet-tooltip.lbl { background: rgba(255,255,255,.85); border: 0; box-shadow: none; padding: 1px 4px; font-weight: 600; color: #c0392b; }
   button.on { background: #1a5fb4; color: #fff; border-color: #1a5fb4; }
 </style>
 </head>
@@ -31,7 +34,7 @@
   <header>
     <h1>武雄市 地番確認</h1>
     <select id="oaza" aria-label="大字"><option>読み込み中…</option></select>
-    <input id="chiban" placeholder="例: 11864-4" aria-label="地番" inputmode="text">
+    <input id="chiban" placeholder="例: 11864-4, 11864-5" aria-label="地番" inputmode="text">
     <button id="go">表示</button>
     <button id="gmap" class="sub" disabled>Googleマップで開く</button>
     <button id="route" class="sub" disabled>ルート案内</button>
@@ -39,7 +42,7 @@
     <button id="loc" class="sub">現在地</button>
   </header>
   <div id="map"></div>
-  <div id="info">大字と地番を入れて「表示」を押してください。</div>
+  <div id="info">大字と地番を入れて「表示」を押してください。複数の筆は「,」「、」や空白で区切って入れられます。</div>
 </div>
 <script src="vendor/leaflet/leaflet.js"></script>
 <script src="labels.js"></script>
@@ -62,7 +65,7 @@ map.attributionControl.addAttribution('筆界: <a href="https://www.geospatial.j
 
 let index = {};
 const cache = {};
-let neighborLayer = null, targetLayer = null, target = null;
+let neighborLayer = null, targetLayer = null, targets = [];
 
 function normalize(s) {
   return s.normalize("NFKC").replace(/\s/g, "").replace(/[‐−–—ー－]/g, "-").replace(/番地?/g, "-").replace(/号$/, "").replace(/-+$/, "");
@@ -93,7 +96,7 @@ async function init() {
   }
   const p = new URLSearchParams(location.hash.slice(1));
   if (p.get("o") && index[p.get("o")]) sel.value = p.get("o");
-  if (p.get("c")) { $("chiban").value = p.get("c"); show(); }
+  if (p.get("c")) { $("chiban").value = hashToInput(p.get("o"), p.get("c")); show(); }
 }
 
 // 「東川登町袴野11864-4」のように大字ごと入力された場合にも対応する
@@ -104,22 +107,74 @@ function splitInput(text) {
       if (t.startsWith(name)) return { code, chiban: t.slice(name.length) };
     }
   }
+  // 「袴野11864-4」のように町名を省いた入力（市内で1つに決まる大字名のときだけ）
+  const short = Object.entries(index).filter(([, e]) => t.startsWith(e.name.split("大字").pop()));
+  if (short.length === 1) return { code: short[0][0], chiban: t.slice(short[0][1].name.split("大字").pop().length) };
   return { code: null, chiban: t };
+}
+
+// 「11864-4, 11864-5」「袴野11864-4 永野100」のような複数入力を {code, chiban, label} の配列にする。
+// 大字を書かなかった地番は直前の大字（最初は選択中の大字）を引き継ぐ。
+function parseInput(text, defaultCode) {
+  const tokens = text.normalize("NFKC").split(/[,、;・\/\s]+/).filter(Boolean);
+  // 「袴野 11864-4」のように大字と地番の間に空白がある場合は、数字を含まない語を次の語にくっつける
+  const merged = [];
+  let pending = "";
+  for (const t of tokens) {
+    if (/\d/.test(t)) { merged.push(pending + t); pending = ""; } else pending += t;
+  }
+  let code = defaultCode;
+  const items = [], seen = new Set();
+  for (const t of merged) {
+    const r = splitInput(t);
+    if (r.code) code = r.code;
+    const id = `${code}:${r.chiban}`;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    items.push({ code, chiban: r.chiban, label: t });
+  }
+  return items;
+}
+
+// URL: 単数は従来どおり o=大字&c=地番。複数は c=地番,地番 で、o と違う大字の分は「大字コード:地番」
+function itemsToHash(items) {
+  const o = items[0].code;
+  return `o=${o}&c=` + items.map((it) => (it.code === o ? "" : `${it.code}:`) + encodeURIComponent(it.chiban)).join(",");
+}
+function hashToInput(o, c) {
+  return c.split(",").map((x) => {
+    const m = /^(\d{3}):(.+)$/.exec(x);
+    return m && index[m[1]] ? index[m[1]].name.replace("大字", "") + m[2] : x;
+  }).join(", ");
 }
 
 async function show() {
   const raw = $("chiban").value.trim();
   if (!raw) return;
-  let { code, chiban } = splitInput(raw);
-  if (code) $("oaza").value = code; else code = $("oaza").value;
-  const key = blockKey(chiban);
-  if (!key) { info('<span class="err">地番の形が読み取れませんでした（例: 11864-4、乙1234-5）。</span>'); return; }
+  const items = parseInput(raw, $("oaza").value);
+  if (!items.length) { info('<span class="err">地番が見つかりませんでした（例: 11864-4、乙1234-5）。</span>'); return; }
+  $("oaza").value = items[0].code;
   info("検索中…");
-  const fc = await loadBlock(code, key);
-  const hit = fc.features.find((f) => f.properties.chiban === chiban);
-  if (!hit) { await notFound(code, chiban, key); return; }
-  draw(fc, hit);
-  location.hash = `o=${code}&c=${encodeURIComponent(chiban)}`;
+  const hits = [], missing = [], blocks = new Map();
+  await Promise.all(items.map(async (it) => {
+    it.key = blockKey(it.chiban);
+    if (!it.key) { it.error = "地番の形が読み取れませんでした（例: 11864-4、乙1234-5）"; return; }
+    const fc = await loadBlock(it.code, it.key);
+    blocks.set(`${it.code}/${it.key}`, fc);
+    it.hit = fc.features.find((f) => f.properties.chiban === it.chiban);
+  }));
+  for (const it of items) (it.hit ? hits : missing).push(it);
+  if (!hits.length) {
+    if (items.length === 1 && !items[0].error) { await notFound(items[0].code, items[0].chiban, items[0].key); return; }
+    info(missingHtml(missing));
+    return;
+  }
+  draw([...blocks.values()], hits.map((it) => it.hit), missing);
+  location.hash = itemsToHash(hits);
+}
+
+function missingHtml(missing) {
+  return missing.map((it) => `<span class="err">${esc(it.error ? `${it.label}: ${it.error}` : `${index[it.code].name} ${it.chiban} は見つかりませんでした`)}。</span>`).join(" ");
 }
 
 async function notFound(code, chiban, key) {
@@ -132,28 +187,40 @@ async function notFound(code, chiban, key) {
   }
   let html = `<span class="err">${index[code].name} ${chiban} は見つかりませんでした。</span>`;
   if (others.length) {
-    html += " 同じ地番があります: " + others.map((c) => `<a href="#o=${c}&c=${encodeURIComponent(chiban)}" onclick="pick('${c}')">${index[c].name}</a>`).join("、");
+    html += " 同じ地番があります: " + others.map((c) => `<a href="#o=${c}&c=${encodeURIComponent(chiban)}" onclick="pick('${c}', '${esc(chiban)}')">${index[c].name}</a>`).join("、");
   } else {
     html += " 公開データに含まれていない地区（未整備・任意座標系の地図など）の可能性があります。";
   }
   info(html);
 }
 
-function pick(code) { $("oaza").value = code; setTimeout(show, 0); }
+function pick(code, chiban) { $("oaza").value = code; $("chiban").value = chiban; setTimeout(show, 0); }
 
-function draw(fc, hit) {
+function draw(fcs, hits, missing = []) {
   if (neighborLayer) map.removeLayer(neighborLayer);
   if (targetLayer) map.removeLayer(targetLayer);
-  neighborLayer = L.geoJSON(fc, {
+  const hitSet = new Set(hits);
+  neighborLayer = L.layerGroup(fcs.map((fc) => L.geoJSON(fc, {
+    filter: (f) => !hitSet.has(f),
     style: { color: "#ffffff", weight: 1, opacity: 0.7, fill: false },
     onEachFeature: (f, l) => l.bindTooltip(f.properties.chiban, { sticky: true }),
+  }))).addTo(map);
+  targetLayer = L.geoJSON({ type: "FeatureCollection", features: hits }, {
+    style: { color: "#ff2d2d", weight: 4, fillColor: "#ff2d2d", fillOpacity: 0.15 },
+    onEachFeature: (f, l) => { if (hits.length > 1) l.bindTooltip(f.properties.chiban, { permanent: true, direction: "center", className: "lbl" }); },
   }).addTo(map);
-  targetLayer = L.geoJSON(hit, { style: { color: "#ff2d2d", weight: 4, fillColor: "#ff2d2d", fillOpacity: 0.15 } }).addTo(map);
   map.fitBounds(targetLayer.getBounds(), { maxZoom: 19, padding: [40, 40] });
-  target = hit;
+  targets = hits;
   const c = targetLayer.getBounds().getCenter();
-  const p = hit.properties;
-  info(`<b>${p.oaza} ${p.chiban}</b> <span id="dist"></span>　中心 ${c.lat.toFixed(6)}, ${c.lng.toFixed(6)}　精度区分: ${p.seido || "-"}（${p.zahyo || "-"}）　地図: ${p.map || "-"}`);
+  const meta = (p) => `精度区分: ${p.seido || "-"}（${p.zahyo || "-"}）　地図: ${p.map || "-"}`;
+  const miss = missing.length ? "<br>" + missingHtml(missing) : "";
+  if (hits.length === 1) {
+    const p = hits[0].properties;
+    info(`<b>${p.oaza} ${p.chiban}</b> <span id="dist"></span>　中心 ${c.lat.toFixed(6)}, ${c.lng.toFixed(6)}　${meta(p)}${miss}`);
+  } else {
+    info(`<b>${hits.length}筆</b> <span id="dist"></span>　中心 ${c.lat.toFixed(6)}, ${c.lng.toFixed(6)}<ul>`
+      + hits.map((f, i) => `<li data-i="${i}">${f.properties.oaza} ${f.properties.chiban}　${meta(f.properties)}</li>`).join("") + `</ul>${miss}`);
+  }
   for (const id of ["gmap", "route", "kml"]) $(id).disabled = false;
   updateDistance();
 }
@@ -165,26 +232,33 @@ function center() {
 
 // ---- KML 書き出し（Googleマップのマイマップ / Google Earth に読み込める） ----
 function esc(s) { return String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]); }
-function toKml(f) {
-  const p = f.properties;
-  const name = `${p.oaza.replace("大字", "")} ${p.chiban}`;
+function kmlName(p) { return `${p.oaza.replace("大字", "")} ${p.chiban}`; }
+function toKml(fs) {
   const ring = (r) => r.map(([x, y]) => `${x},${y},0`).join(" ");
-  const [outer, ...inner] = f.geometry.coordinates;
-  return `<?xml version="1.0" encoding="UTF-8"?>
-<kml xmlns="http://www.opengis.net/kml/2.2"><Document><name>${esc(name)}</name>
-<Style id="s"><LineStyle><color>ff2d2dff</color><width>3</width></LineStyle><PolyStyle><color>332d2dff</color></PolyStyle></Style>
-<Placemark><name>${esc(name)}</name><styleUrl>#s</styleUrl>
+  const placemark = (f) => {
+    const p = f.properties;
+    const [outer, ...inner] = f.geometry.coordinates;
+    return `<Placemark><name>${esc(kmlName(p))}</name><styleUrl>#s</styleUrl>
 <description>${esc(`武雄市${p.oaza} ${p.chiban} / 精度区分: ${p.seido || "-"}（${p.zahyo || "-"}）/ 出典: 法務省 登記所備付地図データ`)}</description>
 <Polygon><outerBoundaryIs><LinearRing><coordinates>${ring(outer)}</coordinates></LinearRing></outerBoundaryIs>${inner.map((r) => `<innerBoundaryIs><LinearRing><coordinates>${ring(r)}</coordinates></LinearRing></innerBoundaryIs>`).join("")}</Polygon>
-</Placemark></Document></kml>`;
+</Placemark>`;
+  };
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<kml xmlns="http://www.opengis.net/kml/2.2"><Document><name>${esc(kmlTitle(fs))}</name>
+<Style id="s"><LineStyle><color>ff2d2dff</color><width>3</width></LineStyle><PolyStyle><color>332d2dff</color></PolyStyle></Style>
+${fs.map(placemark).join("\n")}
+</Document></kml>`;
+}
+function kmlTitle(fs) {
+  const first = kmlName(fs[0].properties);
+  return fs.length > 1 ? `${first} ほか${fs.length - 1}筆` : first;
 }
 $("kml").onclick = () => {
-  if (!target) return;
-  const p = target.properties;
-  const blob = new Blob([toKml(target)], { type: "application/vnd.google-earth.kml+xml" });
+  if (!targets.length) return;
+  const blob = new Blob([toKml(targets)], { type: "application/vnd.google-earth.kml+xml" });
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
-  a.download = `${p.oaza.replace("大字", "")}${p.chiban}.kml`;
+  a.download = `${kmlTitle(targets).replace(/\s/g, "")}.kml`;
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 };
@@ -221,10 +295,18 @@ $("loc").onclick = () => {
 function updateDistance() {
   const el = $("dist");
   if (!el) return;
+  for (const li of document.querySelectorAll("#info li")) li.classList.remove("cur");
   if (!me || !targetLayer) { el.textContent = ""; return; }
-  const inside = pointInFeature(me, target);
-  const d = me.distanceTo(targetLayer.getBounds().getCenter());
-  el.textContent = inside ? "（現在地はこの筆の中です）" : `（現在地から約${d < 1000 ? Math.round(d) + "m" : (d / 1000).toFixed(1) + "km"}）`;
+  const i = targets.findIndex((f) => pointInFeature(me, f));
+  if (i >= 0) {
+    el.textContent = targets.length > 1 ? `（現在地は ${targets[i].properties.chiban} の中です）` : "（現在地はこの筆の中です）";
+    const li = document.querySelector(`#info li[data-i="${i}"]`);
+    if (li) li.classList.add("cur");
+    return;
+  }
+  // 複数筆のときは一番近い筆の中心までの距離
+  const d = Math.min(...targets.map((f) => me.distanceTo(L.geoJSON(f).getBounds().getCenter())));
+  el.textContent = `（現在地から${targets.length > 1 ? "最寄りの筆まで" : ""}約${d < 1000 ? Math.round(d) + "m" : (d / 1000).toFixed(1) + "km"}）`;
 }
 
 function pointInFeature(ll, f) {

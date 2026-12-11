@@ -152,7 +152,8 @@
         const g = L.layerGroup();
         for (const f of feats) {
           const text = String(f.props.vt_text || "").trim();
-          if (!text) continue;
+          // 標高点・等高線の数値など、数字だけの注記は場所の目印にならないので出さない
+          if (!text || /^[-+]?[\d.,]+m?$/.test(text.normalize("NFKC"))) continue;
           const vertical = String(f.props.vt_arrng) === "2";
           const html = `<span class="gsi-lbl${vertical ? " v" : ""}">${text.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c])}</span>`;
           L.marker(tileToLatLng(z, x + f.x, y + f.y), {

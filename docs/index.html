@@ -31,10 +31,13 @@
   #info li.cur { font-weight: 600; color: #1a5fb4; }
   .leaflet-tooltip.lbl { background: rgba(255,255,255,.85); border: 0; box-shadow: none; padding: 1px 4px; font-weight: 600; color: #c0392b; }
   button.on { background: #1a5fb4; color: #fff; border-color: #1a5fb4; }
-  .tap-pop b { font-size: 15px; }
-  .tap-pop small { color: #666; }
-  .tap-pop .btns { margin-top: 6px; display: flex; gap: 6px; }
-  .tap-pop button { font-size: 14px; padding: 5px 8px; }
+  /* タップの吹き出しは航空写真をなるべく隠さないよう小さく・半透明にする */
+  .tap-pop .leaflet-popup-content-wrapper { background: rgba(255,255,255,.88); border-radius: 8px; box-shadow: 0 1px 4px rgba(0,0,0,.35); }
+  .tap-pop .leaflet-popup-content { margin: 5px 8px; font-size: 13px; line-height: 1.35; white-space: nowrap; }
+  .tap-pop .leaflet-popup-tip { background: rgba(255,255,255,.88); }
+  .tap-pop b { font-size: 14px; }
+  .tap-pop .btns { margin-top: 4px; display: flex; gap: 4px; }
+  .tap-pop button { font-size: 13px; padding: 2px 8px; border-radius: 5px; }
 </style>
 </head>
 <body>
@@ -286,7 +289,7 @@ function draw(fcs, hits, missing = [], notes = []) {
   map.fitBounds(targetLayer.getBounds(), { maxZoom: 19, padding: [40, 40] });
   targets = hits;
   const c = targetLayer.getBounds().getCenter();
-  const meta = (p, f) => `面積: ${areaText(f)}　精度区分: ${p.seido || "-"}（${p.zahyo || "-"}）　地図: ${p.map || "-"}`;
+  const meta = (p, f) => `面積: ${areaText(f)}※地図からの概算　精度区分: ${p.seido || "-"}（${p.zahyo || "-"}）　地図: ${p.map || "-"}`;
   const miss = (notes.length ? `<br><small>※${esc(notes.join("、"))}</small>` : "") + (missing.length ? "<br>" + missingHtml(missing) : "");
   if (hits.length === 1) {
     const p = hits[0].properties;
@@ -432,24 +435,43 @@ async function identify(ll) {
   return null;
 }
 
+// 吹き出しは筆の上端に出して、タップした筆そのものを隠さないようにする（上端が画面外ならタップ地点に出す）
+function popupPoint(f, tap) {
+  const b = L.geoJSON(f).getBounds();
+  const lng = Math.min(Math.max(tap.lng, b.getWest()), b.getEast());
+  const top = L.latLng(b.getNorth(), lng);
+  return map.getBounds().pad(-0.05).contains(top) ? top : tap;
+}
+
+// 大字名は町名を省いて短くする（芦原・永島・片白のように町をまたいで同じ名前があるときだけ町名を付ける）
+function shortOaza(code) {
+  const name = index[code].name, oaza = name.split("大字").pop();
+  const dup = Object.values(index).filter((e) => e.name.split("大字").pop() === oaza).length > 1;
+  return dup ? name.replace("大字", "") : oaza;
+}
+
 map.on("click", async (e) => {
   if (tapLayer) { map.removeLayer(tapLayer); tapLayer = null; }
-  const popup = L.popup({ className: "tap-pop" }).setLatLng(e.latlng).setContent("調べています…").openOn(map);
+  const opts = { className: "tap-pop", closeButton: false, autoPanPadding: [10, 10], autoPanPaddingTopLeft: [50, 10], offset: [0, 4] }; // 左上は拡大縮小ボタンを避ける
+  const loading = L.popup(opts).setLatLng(e.latlng).setContent("…").openOn(map);
   let f;
-  try { f = await identify(e.latlng); } catch (err) { popup.setContent("データを読み込めませんでした。"); return; }
-  if (!popup.isOpen()) return;
-  if (!f) { popup.setContent("この地点には地番のある筆が見つかりません。<br><small>道路・水路や、公開データに含まれない地区の可能性があります。</small>"); return; }
-  const p = f.properties, short = index[p.oaza_code].name.replace("大字", "");
-  tapLayer = L.geoJSON(f, { style: { color: "#ffd400", weight: 3, dashArray: "6 4", fillColor: "#ffd400", fillOpacity: 0.12 }, interactive: false }).addTo(map);
+  try { f = await identify(e.latlng); } catch (err) { loading.setContent("読み込めませんでした"); return; }
+  if (!loading.isOpen()) return; // 調べている間に別の場所をタップした・閉じた
+  // 中身の大きさが決まってから開き直すと、画面からはみ出さないよう地図が自動で動く
+  map.closePopup(loading);
+  const popup = L.popup(opts).setLatLng(e.latlng);
+  if (!f) { popup.setContent("地番なし（道路・水路など）").openOn(map); return; }
+  const p = f.properties, m2 = areaOf(f);
+  tapLayer = L.geoJSON(f, { style: { color: "#ffd400", weight: 3, dashArray: "6 4", fill: false }, interactive: false }).addTo(map);
   const box = L.DomUtil.create("div");
-  box.innerHTML = `<b>${esc(p.oaza)} ${esc(p.chiban)}</b><br>面積: ${areaText(f)}<br><small>※面積は地図の形からの計算値で、登記簿の地積とは異なることがあります。地目は公開データにないため表示できません。<br>精度区分: ${esc(p.seido || "-")}（${esc(p.zahyo || "-")}）</small><div class="btns"></div>`;
+  box.innerHTML = `<b>${esc(shortOaza(p.oaza_code))} ${esc(p.chiban)}</b>　約${Math.round(m2).toLocaleString("ja-JP")}㎡（${(m2 / 3.305785).toFixed(1)}坪）<div class="btns"></div>`;
   const btns = box.querySelector(".btns");
   const btn = (label, fn) => { const b = L.DomUtil.create("button", "", btns); b.textContent = label; L.DomEvent.on(b, "click", (ev) => { L.DomEvent.stop(ev); map.closePopup(); fn(); }); };
-  btn("この筆を表示", () => { $("oaza").value = p.oaza_code; $("chiban").value = p.chiban; show(); });
+  btn("表示", () => { $("oaza").value = p.oaza_code; $("chiban").value = p.chiban; show(); });
   if (targets.length && !targets.includes(f)) {
-    btn("一覧に追加", () => { $("chiban").value = `${$("chiban").value.trim()}, ${short}${p.chiban}`; show(); });
+    btn("一覧に追加", () => { $("chiban").value = `${$("chiban").value.trim()}, ${index[p.oaza_code].name.replace("大字", "")}${p.chiban}`; show(); });
   }
-  popup.setContent(box);
+  popup.setContent(box).setLatLng(popupPoint(f, e.latlng)).openOn(map);
 });
 map.on("popupclose", () => { if (tapLayer) { map.removeLayer(tapLayer); tapLayer = null; } });
 

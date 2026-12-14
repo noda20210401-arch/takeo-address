@@ -249,14 +249,14 @@ function draw(fcs, hits, missing = [], notes = []) {
   map.fitBounds(targetLayer.getBounds(), { maxZoom: 19, padding: [40, 40] });
   targets = hits;
   const c = targetLayer.getBounds().getCenter();
-  const meta = (p) => `精度区分: ${p.seido || "-"}（${p.zahyo || "-"}）　地図: ${p.map || "-"}`;
+  const meta = (p, f) => `面積: ${areaText(f)}　精度区分: ${p.seido || "-"}（${p.zahyo || "-"}）　地図: ${p.map || "-"}`;
   const miss = (notes.length ? `<br><small>※${esc(notes.join("、"))}</small>` : "") + (missing.length ? "<br>" + missingHtml(missing) : "");
   if (hits.length === 1) {
     const p = hits[0].properties;
-    info(`<b>${p.oaza} ${p.chiban}</b> <span id="dist"></span>　中心 ${c.lat.toFixed(6)}, ${c.lng.toFixed(6)}　${meta(p)}${miss}`);
+    info(`<b>${p.oaza} ${p.chiban}</b> <span id="dist"></span>　中心 ${c.lat.toFixed(6)}, ${c.lng.toFixed(6)}　${meta(p, hits[0])}${miss}`);
   } else {
     info(`<b>${hits.length}筆</b> <span id="dist"></span>　中心 ${c.lat.toFixed(6)}, ${c.lng.toFixed(6)}<ul>`
-      + hits.map((f, i) => `<li data-i="${i}">${f.properties.oaza} ${f.properties.chiban}　${meta(f.properties)}</li>`).join("") + `</ul>${miss}`);
+      + hits.map((f, i) => `<li data-i="${i}">${f.properties.oaza} ${f.properties.chiban}　${meta(f.properties, f)}</li>`).join("") + `</ul>${miss}`);
   }
   for (const id of ["gmap", "route", "kml"]) $(id).disabled = false;
   updateDistance();
@@ -276,7 +276,7 @@ function toKml(fs) {
     const p = f.properties;
     const [outer, ...inner] = f.geometry.coordinates;
     return `<Placemark><name>${esc(kmlName(p))}</name><styleUrl>#s</styleUrl>
-<description>${esc(`武雄市${p.oaza} ${p.chiban} / 精度区分: ${p.seido || "-"}（${p.zahyo || "-"}）/ 出典: 法務省 登記所備付地図データ`)}</description>
+<description>${esc(`武雄市${p.oaza} ${p.chiban} / 面積: ${areaText(f)}（図形からの計算値。登記地積ではありません）/ 精度区分: ${p.seido || "-"}（${p.zahyo || "-"}）/ 出典: 法務省 登記所備付地図データ`)}</description>
 <Polygon><outerBoundaryIs><LinearRing><coordinates>${ring(outer)}</coordinates></LinearRing></outerBoundaryIs>${inner.map((r) => `<innerBoundaryIs><LinearRing><coordinates>${ring(r)}</coordinates></LinearRing></innerBoundaryIs>`).join("")}</Polygon>
 </Placemark>`;
   };
@@ -346,6 +346,29 @@ function updateDistance() {
   el.textContent = `（現在地から${targets.length > 1 ? "最寄りの筆まで" : ""}約${d < 1000 ? Math.round(d) + "m" : (d / 1000).toFixed(1) + "km"}）`;
 }
 
+// ---- 面積（地図の形から計算した概算値。登記簿の地積ではない） ----
+// 筆ごとに、その場所での GRS80 楕円体の曲率半径で緯度経度をメートルに直し、多角形の面積を求める（筆の大きさなら誤差は無視できる）
+function areaOf(f) {
+  const [lon0, lat0] = f.geometry.coordinates[0][0];
+  const a = 6378137, e2 = 0.00669438002290, rad = Math.PI / 180;
+  const sin = Math.sin(lat0 * rad), w = Math.sqrt(1 - e2 * sin * sin);
+  const kx = (a / w) * Math.cos(lat0 * rad) * rad, ky = (a * (1 - e2)) / (w * w * w) * rad;
+  const ringArea = (r) => {
+    let s = 0;
+    for (let i = 0, j = r.length - 1; i < r.length; j = i++) {
+      s += (r[j][0] - lon0) * kx * (r[i][1] - lat0) * ky - (r[i][0] - lon0) * kx * (r[j][1] - lat0) * ky;
+    }
+    return Math.abs(s) / 2;
+  };
+  const [outer, ...holes] = f.geometry.coordinates;
+  return ringArea(outer) - holes.reduce((t, r) => t + ringArea(r), 0);
+}
+function areaText(f) {
+  const m2 = areaOf(f);
+  const fmt = (v, d) => v.toLocaleString("ja-JP", { maximumFractionDigits: d });
+  return `約${fmt(m2, m2 < 100 ? 1 : 0)}㎡（約${fmt(m2 / 3.305785, 1)}坪）`;
+}
+
 function pointInFeature(ll, f) {
   const x = ll.lng, y = ll.lat;
   let inside = false;
@@ -382,7 +405,7 @@ map.on("click", async (e) => {
   const p = f.properties, short = index[p.oaza_code].name.replace("大字", "");
   tapLayer = L.geoJSON(f, { style: { color: "#ffd400", weight: 3, dashArray: "6 4", fillColor: "#ffd400", fillOpacity: 0.12 }, interactive: false }).addTo(map);
   const box = L.DomUtil.create("div");
-  box.innerHTML = `<b>${esc(p.oaza)} ${esc(p.chiban)}</b><br><small>精度区分: ${esc(p.seido || "-")}（${esc(p.zahyo || "-")}）</small><div class="btns"></div>`;
+  box.innerHTML = `<b>${esc(p.oaza)} ${esc(p.chiban)}</b><br>面積: ${areaText(f)}<br><small>※面積は地図の形からの計算値で、登記簿の地積とは異なることがあります。地目は公開データにないため表示できません。<br>精度区分: ${esc(p.seido || "-")}（${esc(p.zahyo || "-")}）</small><div class="btns"></div>`;
   const btns = box.querySelector(".btns");
   const btn = (label, fn) => { const b = L.DomUtil.create("button", "", btns); b.textContent = label; L.DomEvent.on(b, "click", (ev) => { L.DomEvent.stop(ev); map.closePopup(); fn(); }); };
   btn("この筆を表示", () => { $("oaza").value = p.oaza_code; $("chiban").value = p.chiban; show(); });

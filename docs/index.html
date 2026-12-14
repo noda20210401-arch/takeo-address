@@ -31,6 +31,10 @@
   #info li.cur { font-weight: 600; color: #1a5fb4; }
   .leaflet-tooltip.lbl { background: rgba(255,255,255,.85); border: 0; box-shadow: none; padding: 1px 4px; font-weight: 600; color: #c0392b; }
   button.on { background: #1a5fb4; color: #fff; border-color: #1a5fb4; }
+  .tap-pop b { font-size: 15px; }
+  .tap-pop small { color: #666; }
+  .tap-pop .btns { margin-top: 6px; display: flex; gap: 6px; }
+  .tap-pop button { font-size: 14px; padding: 5px 8px; }
 </style>
 </head>
 <body>
@@ -46,7 +50,7 @@
     <button id="loc" class="sub">現在地</button>
   </header>
   <div id="map"></div>
-  <div id="info">大字と地番を入れて「表示」を押してください。複数の筆は「,」「、」や空白で区切って入れられます。</div>
+  <div id="info">大字と地番を入れて「表示」を押してください。複数の筆は「,」「、」や空白で区切って入れられます。地図をタップすると、その場所の大字と地番が出ます。</div>
 </div>
 <script src="vendor/leaflet/leaflet.js"></script>
 <script src="labels.js"></script>
@@ -353,6 +357,41 @@ function pointInFeature(ll, f) {
   }
   return inside;
 }
+
+// ---- 地図をタップした地点の大字・地番を調べる ----
+// grid.json（tools/build_grid.py で作成）でタップ地点のマスに掛かるデータファイルだけを読み、点が入っている筆を探す
+let grid = null, tapLayer = null;
+async function identify(ll) {
+  if (!grid) grid = await fetch(DATA + "grid.json").then((r) => r.json());
+  const ids = grid.cells[`${Math.floor(ll.lng / grid.cell)},${Math.floor(ll.lat / grid.cell)}`] || [];
+  const fcs = await Promise.all(ids.map((id) => loadBlock(...grid.files[id].split("/"))));
+  for (const fc of fcs) {
+    const f = fc.features.find((f) => pointInFeature(ll, f));
+    if (f) return f;
+  }
+  return null;
+}
+
+map.on("click", async (e) => {
+  if (tapLayer) { map.removeLayer(tapLayer); tapLayer = null; }
+  const popup = L.popup({ className: "tap-pop" }).setLatLng(e.latlng).setContent("調べています…").openOn(map);
+  let f;
+  try { f = await identify(e.latlng); } catch (err) { popup.setContent("データを読み込めませんでした。"); return; }
+  if (!popup.isOpen()) return;
+  if (!f) { popup.setContent("この地点には地番のある筆が見つかりません。<br><small>道路・水路や、公開データに含まれない地区の可能性があります。</small>"); return; }
+  const p = f.properties, short = index[p.oaza_code].name.replace("大字", "");
+  tapLayer = L.geoJSON(f, { style: { color: "#ffd400", weight: 3, dashArray: "6 4", fillColor: "#ffd400", fillOpacity: 0.12 }, interactive: false }).addTo(map);
+  const box = L.DomUtil.create("div");
+  box.innerHTML = `<b>${esc(p.oaza)} ${esc(p.chiban)}</b><br><small>精度区分: ${esc(p.seido || "-")}（${esc(p.zahyo || "-")}）</small><div class="btns"></div>`;
+  const btns = box.querySelector(".btns");
+  const btn = (label, fn) => { const b = L.DomUtil.create("button", "", btns); b.textContent = label; L.DomEvent.on(b, "click", (ev) => { L.DomEvent.stop(ev); map.closePopup(); fn(); }); };
+  btn("この筆を表示", () => { $("oaza").value = p.oaza_code; $("chiban").value = p.chiban; show(); });
+  if (targets.length && !targets.includes(f)) {
+    btn("一覧に追加", () => { $("chiban").value = `${$("chiban").value.trim()}, ${short}${p.chiban}`; show(); });
+  }
+  popup.setContent(box);
+});
+map.on("popupclose", () => { if (tapLayer) { map.removeLayer(tapLayer); tapLayer = null; } });
 
 $("go").onclick = show;
 $("chiban").addEventListener("keydown", (e) => { if (e.key === "Enter") show(); });

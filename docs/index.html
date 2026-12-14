@@ -7,14 +7,14 @@
 <link rel="stylesheet" href="vendor/leaflet/leaflet.css">
 <style>
   html, body { margin: 0; height: 100%; font-family: system-ui, -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif; }
-  #app { display: flex; flex-direction: column; height: 100%; }
+  #app { display: flex; flex-direction: column; height: 100%; height: 100dvh; }
   header { padding: 8px 10px; background: #1f2d3d; color: #fff; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
   header h1 { font-size: 15px; margin: 0 8px 0 0; font-weight: 600; }
   select, input, button { font-size: 16px; padding: 6px 8px; border-radius: 6px; border: 1px solid #889; }
   input { width: 13em; }
   button { background: #e8573f; color: #fff; border-color: #e8573f; cursor: pointer; }
   button.sub { background: #fff; color: #1f2d3d; border-color: #ccd; }
-  #map { flex: 1; }
+  #map { flex: 1; min-height: 0; }
   #info { padding: 6px 10px; font-size: 14px; background: #f5f6f8; border-top: 1px solid #dde; min-height: 1.4em; }
   #info .err { color: #c0392b; }
   #info a { color: #1a5fb4; }
@@ -64,7 +64,27 @@ const gsiAttr = '<a href="https://maps.gsi.go.jp/development/ichiran.html" targe
 const photo = L.tileLayer("https://cyberjapandata.gsi.go.jp/xyz/seamlessphoto/{z}/{x}/{y}.jpg", { maxZoom: 20, maxNativeZoom: 18, attribution: gsiAttr });
 const std = L.tileLayer("https://cyberjapandata.gsi.go.jp/xyz/std/{z}/{x}/{y}.png", { maxZoom: 20, maxNativeZoom: 18, attribution: gsiAttr });
 const osm = L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 20, maxNativeZoom: 19, attribution: "&copy; OpenStreetMap contributors" });
-const map = L.map("map", { layers: [photo] }).setView([33.19, 130.02], 13);
+// 筆の線は数千本になることがあるので、スマホでも軽い canvas で描く
+const map = L.map("map", { layers: [photo], preferCanvas: true }).setView([33.19, 130.02], 13);
+
+// スマホでホーム画面から起動したときなどに、地図の枠の大きさが決まる前に地図が作られると
+// 地図が真っ白のまま止まることがある。枠の大きさが変わったら・画面に戻ったら描き直す。
+const fixSize = () => map.invalidateSize({ pan: false });
+if (window.ResizeObserver) new ResizeObserver(fixSize).observe(document.getElementById("map"));
+window.addEventListener("pageshow", fixSize);
+window.addEventListener("orientationchange", () => setTimeout(fixSize, 300));
+document.addEventListener("visibilitychange", () => { if (!document.hidden) fixSize(); });
+setTimeout(fixSize, 500);
+
+// 電波が弱いときに読み込めなかった地図タイルは、少し待って2回まで取り直す（取り直さないと白いマスのまま残る）
+for (const layer of [photo, std, osm]) {
+  layer.on("tileerror", (e) => {
+    const img = e.tile, n = Number(img.dataset.retry || 0);
+    if (n >= 2) return;
+    img.dataset.retry = n + 1;
+    setTimeout(() => { img.src = layer.getTileUrl(e.coords) + (img.src.includes("?") ? "&" : "?") + "r=" + (n + 1); }, 1500 * (n + 1));
+  });
+}
 // 航空写真だけでは場所が分かりにくいので、建物名・地名などの注記を重ねる（右上のレイヤー切替で消せる）
 const labels = createGsiLabelLayer(map).addTo(map);
 // 国土地理院の注記には店名がないので、OpenStreetMap のお店・施設名も重ねる（ズーム16以上）
@@ -95,8 +115,25 @@ function blockKey(chiban) {
 
 function info(html) { $("info").innerHTML = html; }
 
+// 大字の一覧を読み込む。電波が弱くて失敗・長時間止まったときは、止まったままにせず再試行を案内する
+async function fetchJson(url, ms = 15000) {
+  const ctl = window.AbortController ? new AbortController() : null;
+  const timer = ctl && setTimeout(() => ctl.abort(), ms);
+  try {
+    const r = await fetch(url, ctl ? { signal: ctl.signal } : {});
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    return await r.json();
+  } finally { clearTimeout(timer); }
+}
+
 async function init() {
-  index = await fetch(DATA + "index.json").then((r) => r.json());
+  try {
+    index = await fetchJson(DATA + "index.json");
+  } catch (e) {
+    $("oaza").innerHTML = "<option>読み込み失敗</option>";
+    info('<span class="err">データを読み込めませんでした。電波の良い所で</span> <a href="#" onclick="init();return false">もう一度読み込む</a>');
+    return;
+  }
   const sel = $("oaza");
   sel.innerHTML = "";
   for (const [code, e] of Object.entries(index)) {

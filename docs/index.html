@@ -80,7 +80,18 @@ const fixSize = () => map.invalidateSize({ pan: false });
 if (window.ResizeObserver) new ResizeObserver(fixSize).observe(document.getElementById("map"));
 window.addEventListener("pageshow", fixSize);
 window.addEventListener("orientationchange", () => setTimeout(fixSize, 300));
-document.addEventListener("visibilitychange", () => { if (!document.hidden) fixSize(); });
+// 長く裏に回っていたあとは、スマホ側が画面の中身を捨てていて真っ白のままになることがあるので、読み込み直す。
+// 表示中の筆は URL（#o=…&c=…）に残っているので元に戻る。地図の位置もその場で保存して戻す。
+let hiddenAt = 0;
+const RELOAD_AFTER_MS = 10 * 60 * 1000;
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) { hiddenAt = Date.now(); saveView(); return; }
+  if (hiddenAt && Date.now() - hiddenAt > RELOAD_AFTER_MS) { location.reload(); return; }
+  fixSize();
+});
+function saveView() {
+  try { const c = map.getCenter(); sessionStorage.setItem("view", JSON.stringify([c.lat, c.lng, map.getZoom(), location.hash])); } catch (e) {}
+}
 setTimeout(fixSize, 500);
 
 // 電波が弱いときに読み込めなかった地図タイルは、少し待って2回まで取り直す（取り直さないと白いマスのまま残る）
@@ -105,7 +116,9 @@ map.attributionControl.addAttribution('農振: <a href="https://nlftp.mlit.go.jp
 map.attributionControl.addAttribution('筆界: <a href="https://www.geospatial.jp/ckan/dataset/houmusyouchizu-2026-1-1775" target="_blank">法務省 登記所備付地図データ</a>');
 
 let index = {};
-const cache = {};
+// 読み込んだ筆データ（1ファイル0.5〜1.5MB）は、直近に使ったものだけ残す。
+// 全部残すとタップのたびにメモリが増え、スマホで画面が真っ白になる（ページが落とされる）原因になる。
+const cache = new Map(), CACHE_MAX = 8;
 let neighborLayer = null, targetLayer = null, targets = [];
 
 function normalize(s) {
@@ -114,8 +127,12 @@ function normalize(s) {
 
 async function loadBlock(code, key) {
   const url = `${DATA}${code}/${encodeURIComponent(key)}.geojson`;
-  if (!cache[url]) cache[url] = fetch(url).then((r) => (r.ok ? r.json() : { features: [] }));
-  return cache[url];
+  let p = cache.get(url);
+  if (p) cache.delete(url); // 使ったものを末尾（新しい側）へ
+  else p = fetch(url).then((r) => (r.ok ? r.json() : { features: [] })).catch((e) => { cache.delete(url); throw e; });
+  cache.set(url, p);
+  while (cache.size > CACHE_MAX) cache.delete(cache.keys().next().value);
+  return p;
 }
 
 function blockKey(chiban) {
@@ -154,7 +171,17 @@ async function init() {
   }
   const p = new URLSearchParams(location.hash.slice(1));
   if (p.get("o") && index[p.get("o")]) sel.value = p.get("o");
-  if (p.get("c")) { $("chiban").value = hashToInput(p.get("o"), p.get("c")); show(); }
+  if (p.get("c")) { $("chiban").value = hashToInput(p.get("o"), p.get("c")); await show(); }
+  restoreView();
+}
+
+// 読み込み直す前に見ていた地図の位置に戻す（同じ筆を見ていたときだけ）
+function restoreView() {
+  try {
+    const v = JSON.parse(sessionStorage.getItem("view") || "null");
+    sessionStorage.removeItem("view");
+    if (v && v[3] === location.hash) map.setView([v[0], v[1]], v[2]);
+  } catch (e) {}
 }
 
 // 「東川登町袴野11864-4」のように大字ごと入力された場合にも対応する

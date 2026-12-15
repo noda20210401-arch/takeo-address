@@ -529,6 +529,8 @@ $("chiban").addEventListener("keydown", (e) => { if (e.key === "Enter") show(); 
 $("gmap").onclick = () => { if (targetLayer) window.open(`https://www.google.com/maps/search/?api=1&query=${center()}`, "_blank"); };
 $("route").onclick = () => { if (targetLayer) window.open(`https://www.google.com/maps/dir/?api=1&destination=${center()}`, "_blank"); };
 init();
+// ページ本体と筆データを端末に保存して、電波が弱い所で開き直しても真っ白で止まらないようにする（sw.js）
+if ("serviceWorker" in navigator) window.addEventListener("load", () => navigator.serviceWorker.register("sw.js").catch(() => {}));
 </script>
 </body>
 </html>

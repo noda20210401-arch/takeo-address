@@ -38,6 +38,9 @@
   .tap-pop b { font-size: 14px; }
   .tap-pop .btns { margin-top: 4px; display: flex; gap: 4px; }
   .tap-pop button { font-size: 13px; padding: 2px 8px; border-radius: 5px; }
+  .ns { font-weight: 600; }
+  .ns.ao { color: #1a5fb4; } .ns.shiro { color: #6b5b00; } .ns.gai { color: #555; }
+  #info small.nsnote { color: #666; }
 </style>
 </head>
 <body>
@@ -58,6 +61,7 @@
 <script src="vendor/leaflet/leaflet.js"></script>
 <script src="labels.js"></script>
 <script src="poi.js"></script>
+<script src="noushin.js"></script>
 <script>
 const DATA = "data/";
 const CHIBAN_RE = /^((?:甲|乙|丙|丁)?又?)(\d+)/;
@@ -92,9 +96,12 @@ for (const layer of [photo, std, osm]) {
 const labels = createGsiLabelLayer(map).addTo(map);
 // 国土地理院の注記には店名がないので、OpenStreetMap のお店・施設名も重ねる（ズーム16以上）
 const pois = createPoiLayer(map).addTo(map);
-L.control.layers({ "航空写真": photo, "地理院地図": std, "OpenStreetMap": osm }, { "建物名・地名": labels, "お店・施設": pois }).addTo(map);
+// 農振地域（黄の点線）と農用地区域＝青地（青）の目安。広い範囲を塗るので最初は出さず、右上のレイヤー切替で出す
+const noushin = createNoushinLayer(map);
+L.control.layers({ "航空写真": photo, "地理院地図": std, "OpenStreetMap": osm }, { "建物名・地名": labels, "お店・施設": pois, "農振・青地（目安）": noushin }).addTo(map);
 L.control.scale({ imperial: false }).addTo(map);
 map.attributionControl.addAttribution('注記: 国土地理院最適化ベクトルタイル');
+map.attributionControl.addAttribution('農振: <a href="https://nlftp.mlit.go.jp/ksj/gml/datalist/KsjTmplt-A12.html" target="_blank">国土数値情報（農業地域）</a>');
 map.attributionControl.addAttribution('筆界: <a href="https://www.geospatial.jp/ckan/dataset/houmusyouchizu-2026-1-1775" target="_blank">法務省 登記所備付地図データ</a>');
 
 let index = {};
@@ -290,16 +297,29 @@ function draw(fcs, hits, missing = [], notes = []) {
   targets = hits;
   const c = targetLayer.getBounds().getCenter();
   const meta = (p, f) => `面積: ${areaText(f)}※地図からの概算　精度区分: ${p.seido || "-"}（${p.zahyo || "-"}）　地図: ${p.map || "-"}`;
+  const ns = (i) => `　農振: <span class="ns" data-ns="${i}">…</span>`;
+  const nsNote = '<br><small class="nsnote">※農振（青地・白地）は国の概略図（5万分の1・2013年時点）による目安です。集落内の宅地などが青地側に入ることがあります。正式な区分は武雄市に確認してください。</small>';
   const miss = (notes.length ? `<br><small>※${esc(notes.join("、"))}</small>` : "") + (missing.length ? "<br>" + missingHtml(missing) : "");
   if (hits.length === 1) {
     const p = hits[0].properties;
-    info(`<b>${p.oaza} ${p.chiban}</b> <span id="dist"></span>　中心 ${c.lat.toFixed(6)}, ${c.lng.toFixed(6)}　${meta(p, hits[0])}${miss}`);
+    info(`<b>${p.oaza} ${p.chiban}</b> <span id="dist"></span>　中心 ${c.lat.toFixed(6)}, ${c.lng.toFixed(6)}　${meta(p, hits[0])}${ns(0)}${nsNote}${miss}`);
   } else {
     info(`<b>${hits.length}筆</b> <span id="dist"></span>　中心 ${c.lat.toFixed(6)}, ${c.lng.toFixed(6)}<ul>`
-      + hits.map((f, i) => `<li data-i="${i}">${f.properties.oaza} ${f.properties.chiban}　${meta(f.properties, f)}</li>`).join("") + `</ul>${miss}`);
+      + hits.map((f, i) => `<li data-i="${i}">${f.properties.oaza} ${f.properties.chiban}　${meta(f.properties, f)}${ns(i)}</li>`).join("") + `</ul>${nsNote}${miss}`);
   }
   for (const id of ["gmap", "route", "kml"]) $(id).disabled = false;
   updateDistance();
+  fillNoushin(hits);
+}
+
+// 農振区分の目安を、データを読み終わってから書き込む（読めなくても筆の表示はそのまま）
+async function fillNoushin(hits) {
+  await Promise.all(hits.map(async (f, i) => {
+    let r;
+    try { r = await noushinOf(f); } catch (e) { r = { cls: "gai", text: "読み込めませんでした" }; }
+    const el = document.querySelector(`#info [data-ns="${i}"]`);
+    if (el && targets[i] === f) { el.textContent = r.text; el.className = `ns ${r.cls}`; }
+  }));
 }
 
 function center() {
@@ -464,7 +484,9 @@ map.on("click", async (e) => {
   const p = f.properties, m2 = areaOf(f);
   tapLayer = L.geoJSON(f, { style: { color: "#ffd400", weight: 3, dashArray: "6 4", fill: false }, interactive: false }).addTo(map);
   const box = L.DomUtil.create("div");
-  box.innerHTML = `<b>${esc(shortOaza(p.oaza_code))} ${esc(p.chiban)}</b>　約${Math.round(m2).toLocaleString("ja-JP")}㎡（${(m2 / 3.305785).toFixed(1)}坪）<div class="btns"></div>`;
+  box.innerHTML = `<b>${esc(shortOaza(p.oaza_code))} ${esc(p.chiban)}</b>　約${Math.round(m2).toLocaleString("ja-JP")}㎡（${(m2 / 3.305785).toFixed(1)}坪）<div>農振: <span class="ns">…</span></div><div class="btns"></div>`;
+  noushinOf(f).then((r) => { const el = box.querySelector(".ns"); el.textContent = r.text + "（目安）"; el.className = `ns ${r.cls}`; })
+    .catch(() => { box.querySelector(".ns").textContent = "読み込めませんでした"; });
   const btns = box.querySelector(".btns");
   const btn = (label, fn) => { const b = L.DomUtil.create("button", "", btns); b.textContent = label; L.DomEvent.on(b, "click", (ev) => { L.DomEvent.stop(ev); map.closePopup(); fn(); }); };
   btn("表示", () => { $("oaza").value = p.oaza_code; $("chiban").value = p.chiban; show(); });

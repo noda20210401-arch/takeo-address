@@ -40,6 +40,7 @@
   .tap-pop button { font-size: 13px; padding: 2px 8px; border-radius: 5px; }
   .ns { font-weight: 600; }
   .ns.ao { color: #1a5fb4; } .ns.shiro { color: #6b5b00; } .ns.gai { color: #555; }
+  .sr { font-weight: 600; } .sr.in, .sr.part { color: #1f7a33; } .sr.out { color: #555; }
   #info small.nsnote { color: #666; }
 </style>
 </head>
@@ -62,6 +63,7 @@
 <script src="labels.js"></script>
 <script src="poi.js"></script>
 <script src="noushin.js"></script>
+<script src="shinrin.js"></script>
 <script>
 const DATA = "data/";
 const CHIBAN_RE = /^((?:甲|乙|丙|丁)?又?)(\d+)/;
@@ -109,10 +111,13 @@ const labels = createGsiLabelLayer(map).addTo(map);
 const pois = createPoiLayer(map).addTo(map);
 // 農振地域（黄の点線）と農用地区域＝青地（青）の目安。広い範囲を塗るので最初は出さず、右上のレイヤー切替で出す
 const noushin = createNoushinLayer(map);
-L.control.layers({ "航空写真": photo, "地理院地図": std, "OpenStreetMap": osm }, { "建物名・地名": labels, "お店・施設": pois, "農振・青地（目安）": noushin }).addTo(map);
+// 森林計画図の森林（緑）。山の保全区域（豊かな山条例の届出）の参考。保全区域そのものは さがもりマップ で確認する
+const shinrin = createShinrinLayer(map);
+L.control.layers({ "航空写真": photo, "地理院地図": std, "OpenStreetMap": osm }, { "建物名・地名": labels, "お店・施設": pois, "農振・青地（目安）": noushin, "森林計画図（山の保全区域の参考）": shinrin }).addTo(map);
 L.control.scale({ imperial: false }).addTo(map);
 map.attributionControl.addAttribution('注記: 国土地理院最適化ベクトルタイル');
 map.attributionControl.addAttribution('農振: <a href="https://nlftp.mlit.go.jp/ksj/gml/datalist/KsjTmplt-A12.html" target="_blank">国土数値情報（農業地域）</a>');
+map.attributionControl.addAttribution('森林: <a href="https://data.bodik.jp/dataset/410004_shinrin" target="_blank">佐賀県 森林計画図</a>');
 map.attributionControl.addAttribution('筆界: <a href="https://www.geospatial.jp/ckan/dataset/houmusyouchizu-2026-1-1775" target="_blank">法務省 登記所備付地図データ</a>');
 
 let index = {};
@@ -324,8 +329,8 @@ function draw(fcs, hits, missing = [], notes = []) {
   targets = hits;
   const c = targetLayer.getBounds().getCenter();
   const meta = (p, f) => `面積: ${areaText(f)}※地図からの概算　精度区分: ${p.seido || "-"}（${p.zahyo || "-"}）　地図: ${p.map || "-"}`;
-  const ns = (i) => `　農振: <span class="ns" data-ns="${i}">…</span>`;
-  const nsNote = '<br><small class="nsnote">※農振（青地・白地）は国の概略図（5万分の1・2013年時点）による目安です。集落内の宅地などが青地側に入ることがあります。正式な区分は武雄市に確認してください。</small>';
+  const ns = (i) => `　農振: <span class="ns" data-ns="${i}">…</span>　森林: <span class="sr" data-sr="${i}">…</span>`;
+  const nsNote = `<br><small class="nsnote">※農振（青地・白地）は国の概略図（5万分の1・2013年時点）による目安です。集落内の宅地などが青地側に入ることがあります。正式な区分は武雄市に確認してください。<br>※森林は県の森林計画図による参考で、山の保全区域（豊かな山条例の届出対象）と同じとは限りません。保全区域は<a href="${SAGAMORI_URL}" target="_blank">さがもりマップ</a>で確認してください。</small>`;
   const miss = (notes.length ? `<br><small>※${esc(notes.join("、"))}</small>` : "") + (missing.length ? "<br>" + missingHtml(missing) : "");
   if (hits.length === 1) {
     const p = hits[0].properties;
@@ -337,6 +342,17 @@ function draw(fcs, hits, missing = [], notes = []) {
   for (const id of ["gmap", "route", "kml"]) $(id).disabled = false;
   updateDistance();
   fillNoushin(hits);
+  fillShinrin(hits);
+}
+
+// 森林計画図の森林かどうか（参考）を、データを読み終わってから書き込む
+async function fillShinrin(hits) {
+  await Promise.all(hits.map(async (f, i) => {
+    let r;
+    try { r = await shinrinOf(f); } catch (e) { r = { cls: "out", text: "読み込めませんでした" }; }
+    const el = document.querySelector(`#info [data-sr="${i}"]`);
+    if (el && targets[i] === f) { el.textContent = r.text; el.className = `sr ${r.cls}`; }
+  }));
 }
 
 // 農振区分の目安を、データを読み終わってから書き込む（読めなくても筆の表示はそのまま）
@@ -511,9 +527,14 @@ map.on("click", async (e) => {
   const p = f.properties, m2 = areaOf(f);
   tapLayer = L.geoJSON(f, { style: { color: "#ffd400", weight: 3, dashArray: "6 4", fill: false }, interactive: false }).addTo(map);
   const box = L.DomUtil.create("div");
-  box.innerHTML = `<b>${esc(shortOaza(p.oaza_code))} ${esc(p.chiban)}</b>　約${Math.round(m2).toLocaleString("ja-JP")}㎡（${(m2 / 3.305785).toFixed(1)}坪）<div>農振: <span class="ns">…</span></div><div class="btns"></div>`;
+  box.innerHTML = `<b>${esc(shortOaza(p.oaza_code))} ${esc(p.chiban)}</b>　約${Math.round(m2).toLocaleString("ja-JP")}㎡（${(m2 / 3.305785).toFixed(1)}坪）<div>農振: <span class="ns">…</span></div><div>森林: <span class="sr">…</span></div><div class="btns"></div>`;
   noushinOf(f).then((r) => { const el = box.querySelector(".ns"); el.textContent = r.text + "（目安）"; el.className = `ns ${r.cls}`; })
     .catch(() => { box.querySelector(".ns").textContent = "読み込めませんでした"; });
+  shinrinOf(f).then((r) => {
+    const el = box.querySelector(".sr");
+    el.className = `sr ${r.cls}`;
+    el.innerHTML = r.cls === "out" ? esc(r.text) : `${esc(r.text)}（参考）<br><a href="${SAGAMORI_URL}" target="_blank">山の保全区域は さがもりマップ で確認</a>`;
+  }).catch(() => { box.querySelector(".sr").textContent = "読み込めませんでした"; });
   const btns = box.querySelector(".btns");
   const btn = (label, fn) => { const b = L.DomUtil.create("button", "", btns); b.textContent = label; L.DomEvent.on(b, "click", (ev) => { L.DomEvent.stop(ev); map.closePopup(); fn(); }); };
   btn("表示", () => { $("oaza").value = p.oaza_code; $("chiban").value = p.chiban; show(); });

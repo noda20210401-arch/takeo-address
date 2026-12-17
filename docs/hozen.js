@@ -38,7 +38,7 @@ function createHozenLayer(map) {
       const { fc } = await loadHozen();
       if (!map.hasLayer(group) || group.getLayers().length) return;
       L.geoJSON(fc, {
-        style: { color: "#d4380d", weight: 1.5, fillColor: "#ff7a45", fillOpacity: 0.28 },
+        style: { color: "#7b2cbf", weight: 1.5, fillColor: "#9d4edd", fillOpacity: 0.25 },
         interactive: false,
       }).addTo(group);
     } catch (e) { /* 読めなければ何も描かない（筆の表示には影響させない） */ }
@@ -62,6 +62,6 @@ async function hozenOf(f) {
   const cls = n === all.length ? "in" : n > 0 ? "part" : "out";
   // 全部入っている・全く入っていないときも、境界が近ければ添える
   const near = cls === "part" || all.some(([px, py]) => noushinEdgeDist(polys, "hozen", px, py, HOZEN_NEAR_M) < HOZEN_NEAR_M);
-  const base = { in: "区域内（届出が必要な可能性）", part: "一部が区域内（届出が必要な可能性）", out: "区域外" }[cls];
+  const base = { in: "区域内", part: "一部が区域内", out: "区域外" }[cls];
   return { cls, near, text: `${base}${near && cls !== "part" ? "・境界付近" : ""}` };
 }

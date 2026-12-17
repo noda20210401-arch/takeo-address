@@ -40,7 +40,7 @@
   .tap-pop button { font-size: 13px; padding: 2px 8px; border-radius: 5px; }
   .ns { font-weight: 600; }
   .ns.ao { color: #1a5fb4; } .ns.shiro { color: #6b5b00; } .ns.gai { color: #555; }
-  .hz { font-weight: 600; } .hz.in, .hz.part { color: #c2410c; } .hz.out { color: #555; }
+  .hz { font-weight: 600; } .hz.in, .hz.part { color: #7b2cbf; } .hz.out { color: #555; }
   #info small.nsnote { color: #666; }
 </style>
 </head>
@@ -111,13 +111,13 @@ const labels = createGsiLabelLayer(map).addTo(map);
 const pois = createPoiLayer(map).addTo(map);
 // 農振地域（黄の点線）と農用地区域＝青地（青）の目安。広い範囲を塗るので最初は出さず、右上のレイヤー切替で出す
 const noushin = createNoushinLayer(map);
-// 山の保全区域（豊かな山条例の届出対象）の目安（オレンジ）。最初は出さず、右上のレイヤー切替で出す
+// 山の保全区域（豊かな山条例の届出対象）の目安（紫）。最初は出さず、右上のレイヤー切替で出す
 const hozen = createHozenLayer(map);
 L.control.layers({ "航空写真": photo, "地理院地図": std, "OpenStreetMap": osm }, { "建物名・地名": labels, "お店・施設": pois, "農振・青地（目安）": noushin, "山の保全区域（目安）": hozen }).addTo(map);
 L.control.scale({ imperial: false }).addTo(map);
 map.attributionControl.addAttribution('注記: 国土地理院最適化ベクトルタイル');
 map.attributionControl.addAttribution('農振: <a href="https://nlftp.mlit.go.jp/ksj/gml/datalist/KsjTmplt-A12.html" target="_blank">国土数値情報（農業地域）</a>');
-map.attributionControl.addAttribution('山の保全区域: <a href="https://www2.wagmap.jp/pref-saga-morimap/Portal" target="_blank">さがもりマップ（佐賀県）</a>をもとに作成');
+map.attributionControl.addAttribution('山の保全区域: <a href="https://www2.wagmap.jp/pref-saga-morimap/Portal" target="_blank">さがもりマップ（佐賀県）</a>をもとに作成（2026-12-17取得）');
 map.attributionControl.addAttribution('筆界: <a href="https://www.geospatial.jp/ckan/dataset/houmusyouchizu-2026-1-1775" target="_blank">法務省 登記所備付地図データ</a>');
 
 let index = {};

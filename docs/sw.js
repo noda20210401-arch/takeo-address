@@ -9,7 +9,7 @@ const DATA_MAX = 60; // 保存しておく筆データのファイル数（1フ�
 const NET_WAIT_MS = 3000; // これ以上ネットの返事が遅ければ、保存した分を出す
 
 const SHELL_FILES = [
-  "./", "index.html", "labels.js", "poi.js", "noushin.js", "shinrin.js",
+  "./", "index.html", "labels.js", "poi.js", "noushin.js",
   "vendor/leaflet/leaflet.js", "vendor/leaflet/leaflet.css",
   "vendor/leaflet/images/layers.png", "vendor/leaflet/images/layers-2x.png",
   "data/index.json", "data/grid.json",
@@ -31,7 +31,7 @@ self.addEventListener("fetch", (e) => {
   const url = new URL(req.url);
   if (url.origin !== location.origin) return; // 地図タイルなど外部のものはブラウザに任せる
   const path = url.pathname;
-  if (/\/data\/\d+\/[^/]+\.geojson$/.test(path) || path.endsWith("/noushin.geojson") || path.endsWith("/shinrin.geojson")) {
+  if (/\/data\/\d+\/[^/]+\.geojson$/.test(path) || path.endsWith("/noushin.geojson")) {
     e.respondWith(cacheFirst(req));
   } else {
     e.respondWith(networkFirst(req));
